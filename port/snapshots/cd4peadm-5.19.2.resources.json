@@ -310,7 +310,7 @@
     "files/external-postgres/setup.sql": "ae9a6ed4fe582290",
     "files/postgres/pg_hba.conf": "07aa39732a9db85e",
     "files/support_bundle/sql/table_sizes.sql": "44a67fa64418f22a",
-    "data/images.yaml": "db59be4322beacc7",
+    "data/images.yaml": "ceacf467f0ae5926",
     "plans/upgrade.pp": "8ede6eadc3002969",
     "plans/upgrade/backup_bitnami.pp": "a7e73fb989d52652",
     "plans/upgrade/cleanup.pp": "da1658741b479c59",
