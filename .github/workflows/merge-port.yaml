@@ -1,0 +1,54 @@
+name: Merge version-only ports
+
+# When the checks on a release port's pull request finish green, merge it.
+# Drift ports open as drafts, so they wait for a person to mark them ready.
+on:
+  workflow_run:
+    workflows: [Lint charts, Install and login tests]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: merge-port-${{ github.event.workflow_run.head_branch }}
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'port/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      # Merged with the app's token so the push to main starts the tests and publish.
+      - name: Merge if every check on the head commit passed
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+        run: |
+          pr="$(gh api "repos/${GH_REPO}/pulls?state=open&head=${GH_REPO%%/*}:${BRANCH}" \
+            --jq "map(select(.draft == false and .user.login == \"${BOT}\" and .head.sha == \"${SHA}\")) | .[0].number // empty")"
+          if [[ -z "$pr" ]]; then
+            echo "No open, ready pull request from the release app at ${SHA} on ${BRANCH}."
+            exit 0
+          fi
+
+          pending="$(gh api "repos/${GH_REPO}/commits/${SHA}/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.status != "completed" or (.conclusion | IN("success", "skipped", "neutral") | not))] | length')"
+          if [[ "$pending" != "0" ]]; then
+            echo "${pending} check(s) on ${SHA} are still running or did not pass, so leaving #${pr} alone."
+            exit 0
+          fi
+
+          gh pr merge "$pr" --merge --match-head-commit "$SHA"

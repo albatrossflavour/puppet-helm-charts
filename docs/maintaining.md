@@ -58,11 +58,13 @@ The `Check for module releases` workflow runs once a day (19:17 UTC) and can be 
 6. It bumps the chart: `appVersion`, the chart version, the annotation, the version mentions in the READMEs and `NOTICE`, and for SCM the assessor version.
 7. It regenerates the chart's `files/` from the new release with `port/generate_files.py`.
 8. It runs `port/check_match.py`, which checks the chart still deploys what the module does.
-9. It pushes a branch called `port/<module>-<version>`, opens a pull request with the report as its description, and starts the lint and install tests on the branch.
+9. It pushes a branch called `port/<module>-<version>`, and opens a pull request with the report as its description. It asks the repo owner to review, which sends a notification. The lint and install tests run on the pull request.
 
 Steps 7 and 8 can fail without stopping the run. The branch is still pushed, and what they printed is at the end of the report under "The chart after the bump".
 
-The workflow never merges. A pull request for a drift port opens as a draft, so mark it ready once you've been through the list under "Drift" below. The workflow starts the tests against the branch, so if their results don't show on the pull request, find them on the Actions tab under the branch name.
+A version-only port merges itself. The `Merge version-only ports` workflow runs whenever lint or the install tests finish on a `port/` branch, and merges the pull request once every check on its head commit has passed. That merge lands on `main` like any other, so the tests run there and `Publish charts` pushes the new chart.
+
+A pull request for a drift port opens as a draft, and nothing merges a draft. Go through the list under "Drift" below, then merge it yourself. If you mark it ready and push to it instead, the next green run merges it.
 
 A release is only raised once: if its branch already exists, the workflow leaves it alone. To redo a port after changing the tooling, delete the branch, which closes its pull request, and run the workflow again to get a new one.
 
@@ -72,7 +74,7 @@ The report starts with one of these.
 
 ### Version only
 
-Nothing the chart mirrors changed, and the chart gets a patch version. If the checks on the branch pass, merge it.
+Nothing the chart mirrors changed, and the chart gets a patch version. It merges itself once the checks pass. If they fail, the pull request stays open for you.
 
 ### Drift
 
@@ -223,9 +225,13 @@ GitHub turns off scheduled workflows in a repo with no activity for 60 days. If 
 
 ### Pull requests
 
-The workflow can only open a pull request while the repo setting "Allow GitHub Actions to create and approve pull requests" is on (Settings, Actions, General). It is on. If it gets turned off, the workflow falls back to opening an issue that holds the report and a compare link for the branch, and you merge the branch and close the issue by hand.
+The release and merge workflows push, open pull requests, and merge as the `albatrossflavour-chart-ports` GitHub App, not with the workflow's own `GITHUB_TOKEN`. GitHub holds the `pull_request` checks on anything `GITHUB_TOKEN` opens until someone approves them on the pull request page, and it doesn't send a notification about it. A push or merge made with `GITHUB_TOKEN` also starts no workflows, so `Publish charts` would never run.
 
-The same setting lets a workflow approve a pull request. That doesn't matter while `main` has no rule requiring an approval. If you add one, require a code owner's review so a workflow can't satisfy it.
+The app is installed on this repo only, with read and write on contents, pull requests, and issues, and read on checks. Its ID is the `RELEASE_APP_ID` Actions variable and its private key is the `RELEASE_APP_PRIVATE_KEY` Actions secret. To rotate the key, generate a new one on the app's settings page, run `gh secret set RELEASE_APP_PRIVATE_KEY < key.pem`, delete the old key, and then delete the file.
+
+If the app can't open a pull request, the release workflow falls back to opening an issue that holds the report and a compare link for the branch, and you merge the branch and close the issue by hand.
+
+`main` has no rule requiring an approval. If you add one, require a code owner's review so the app can't satisfy it.
 
 ### Pinned tools
 
