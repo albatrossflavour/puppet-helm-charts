@@ -4,17 +4,16 @@ name: Check for module releases
 # than the one each chart was ported from. If one has, snapshot it, diff it
 # against the baseline in port/snapshots, bump the chart on a branch, and open
 # a pull request with the report. The install and login tests then run on that
-# branch.
+# branch, and merge-port.yaml merges a version-only port once they pass.
 on:
   schedule:
     - cron: "17 19 * * *"
   workflow_dispatch:
 
+# Everything that writes uses the release app's token, because what
+# GITHUB_TOKEN opens doesn't start the pull request checks without approval.
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
-  actions: write
+  contents: read
 
 env:
   # The private Bolt, from Puppet's own gem source. It takes the Forge key.
@@ -30,7 +29,15 @@ jobs:
       matrix:
         chart: [cd4pe, scm]
     steps:
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
       - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app.outputs.token }}
 
       - uses: ruby/setup-ruby@v1
         with:
@@ -76,7 +83,8 @@ jobs:
       - name: Open a pull request
         if: steps.check.outputs.status == 'version-only' || steps.check.outputs.status == 'drift'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
           STATUS: ${{ steps.check.outputs.status }}
           MODULE: ${{ steps.check.outputs.module }}
           TO: ${{ steps.check.outputs.to }}
@@ -89,8 +97,9 @@ jobs:
             exit 0
           fi
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bot="${{ steps.app.outputs.app-slug }}[bot]"
+          git config user.name "$bot"
+          git config user.email "$(gh api "/users/${bot}" --jq .id)+${bot}@users.noreply.github.com"
           git switch -c "$branch"
           git add -A
           git commit -m "$title"
@@ -100,12 +109,10 @@ jobs:
           head -c 60000 "$REPORT" > body.md
           draft=()
           if [[ "$STATUS" == "drift" ]]; then draft=(--draft); fi
-          if ! gh pr create --base main --head "$branch" --title "$title" --body-file body.md "${draft[@]}"; then
-            # Most likely the repository setting that lets Actions open pull
-            # requests has been turned off. The branch is pushed, so raise an
-            # issue that says where it is.
+          if ! gh pr create --base main --head "$branch" --title "$title" --body-file body.md --reviewer "$OWNER" "${draft[@]}"; then
+            # The branch is pushed, so raise an issue that says where it is.
             {
-              echo "The branch \`${branch}\` is pushed, but Actions is not allowed to open pull requests in this repository."
+              echo "The branch \`${branch}\` is pushed, but the release app could not open a pull request for it."
               echo "Open one from https://github.com/${{ github.repository }}/compare/main...${branch}"
               echo
               cat body.md
@@ -115,19 +122,15 @@ jobs:
             if [[ -n "$existing" ]]; then
               gh issue edit "$existing" --body-file issue.md
             else
-              gh issue create --title "$title" --body-file issue.md
+              gh issue create --title "$title" --body-file issue.md --assignee "$OWNER"
             fi
           fi
-
-          # A push made with the workflow's own token does not start other
-          # workflows, so start the checks on the branch by hand.
-          gh workflow run lint.yaml --ref "$branch"
-          gh workflow run e2e.yaml --ref "$branch"
 
       - name: Open an issue when the release could not be compared
         if: steps.check.outputs.status == 'schema-change' || steps.check.outputs.status == 'snapshot-failed'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
           STATUS: ${{ steps.check.outputs.status }}
           MODULE: ${{ steps.check.outputs.module }}
           TO: ${{ steps.check.outputs.to }}
@@ -142,4 +145,4 @@ jobs:
             echo "An issue for this is already open."
             exit 0
           fi
-          gh issue create --title "$title" --body-file "$REPORT"
+          gh issue create --title "$title" --body-file "$REPORT" --assignee "$OWNER"
