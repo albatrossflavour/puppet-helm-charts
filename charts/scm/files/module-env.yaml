@@ -36,7 +36,8 @@ comply_postgres:
   PGDATA: /bitnami/postgresql/data
 comply_redis: {}
 comply_scarpy:
-  COMPLY_VERSION: 3.10.0
+  AGENT_REPORT_VERIFICATION_ENABLED: 'true'
+  COMPLY_VERSION: 3.11.0
   DB_USER: comply
   DESIRED_SCAN_ENDPOINT: http://@@FULLNAME@@-scarpy:8088/api/v3/pe/task/ciscatscan/runScheduledScan
   INTROSPECTION_BLOCKED: 'true'

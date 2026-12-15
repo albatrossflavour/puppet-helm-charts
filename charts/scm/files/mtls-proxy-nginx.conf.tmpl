@@ -15,6 +15,22 @@ http {
 
   # omit nginx server version
   server_tokens off;
+
+  # nginx has no variable for just the CN of a client certificate, only the whole subject DN
+  # ($ssl_client_s_dn, RFC 2253, e.g. "CN=agent1.example.com"). Take the CN from it.
+  #
+  # The DN is walked attribute by attribute, so "CN=" is only recognised at the start of an attribute: a "," or
+  # "+" preceded by a backslash is part of a value (e.g. "O=team\,CN=victim") and is not a separator. A DN with
+  # more than one CN attribute is ambiguous and gives an empty value, as does a DN with no CN or no client
+  # certificate (pe_cert_checks_disabled); scarp rejects a report without a verified, non-empty CN.
+  #
+  # Regexes are tried in order. nginx collapses "\\" to "\" while reading the config, so a literal backslash in
+  # a regex (written "\\") has to be written as four backslashes here. "CN=a+UID=b" (multi-valued RDN) gives "a".
+  map $ssl_client_s_dn $comply_client_cn {
+    default "";
+    ~^(?:(?:[^,+\\\\]|\\\\.)*[,+])*CN=(?:[^,+\\\\]|\\\\.)*[,+](?:(?:[^,+\\\\]|\\\\.)*[,+])*CN= "";
+    ~^(?:(?:[^,+\\\\]|\\\\.)*[,+])*CN=(?<cn>(?:[^,+\\\\]|\\\\.)+) $cn;
+  }
   upstream comply_scarpy {
     server @@FULLNAME@@-scarpy:8088;
   }
@@ -56,6 +72,13 @@ http {
         proxy_http_version 1.1;
         proxy_request_buffering off;
 
+        # CISC-7793: tell scarp who the client is, so the host a report is attributed to can be bound to the
+        # client certificate. proxy_set_header replaces any value the client sent (and drops the header when
+        # the value is empty), so these can only come from this proxy. scarp must therefore only be reachable
+        # for report intake through this proxy.
+        proxy_set_header X-Client-CN       $comply_client_cn;
+        proxy_set_header X-Client-Verified $ssl_client_verify;
+
         proxy_pass  http://comply_scarpy/api/v3/core/store/report;
     }
 
@@ -67,6 +90,13 @@ http {
         client_max_body_size 0;
         proxy_http_version 1.1;
         proxy_request_buffering off;
+
+        # CISC-7793: tell scarp who the client is, so the host a report is attributed to can be bound to the
+        # client certificate. proxy_set_header replaces any value the client sent (and drops the header when
+        # the value is empty), so these can only come from this proxy. scarp must therefore only be reachable
+        # for report intake through this proxy.
+        proxy_set_header X-Client-CN       $comply_client_cn;
+        proxy_set_header X-Client-Verified $ssl_client_verify;
 
         proxy_pass  http://comply_scarpy/api/v3/uc/store-report;
     }
