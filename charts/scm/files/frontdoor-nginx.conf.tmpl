@@ -166,6 +166,16 @@ http {
             stub_status on;
         }
 
+        # The report intake routes are for agents, which reach them through the mTLS proxy
+        # (templates/mtls_proxy/nginx_conf.epp) where a client certificate is required. They must
+        # not be reachable through this user-facing listener: scarp applies no authentication of its
+        # own to them, and takes the host a report is attributed to from a client-supplied field
+        # (CISC-7679 / SECVULN-2138). Case-insensitive, with an optional trailing slash, so no
+        # spelling of the path falls through to the catch-all below.
+        location ~* ^/api/v3/(core/store/report|uc/store-report)/?$ {
+            return 404;
+        }
+
         location / {
             proxy_pass http://@@FULLNAME@@-gatekeeper:3001;
 	        proxy_hide_header Cache-Control;
